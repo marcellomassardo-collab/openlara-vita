@@ -38,7 +38,11 @@ VS_OUTPUT main(VS_INPUT In) {
 
 #else // PIXEL
 
-#define WATER_VEL	1.4
+#ifdef _GAPI_GXM
+	#define WATER_VEL	(half)uParam.x // 1.4 with 64 texels for every sector
+#else
+	#define WATER_VEL	1.4
+#endif
 #define WATER_VIS	0.995
 
 half4 main(VS_OUTPUT In) : COLOR0 {
