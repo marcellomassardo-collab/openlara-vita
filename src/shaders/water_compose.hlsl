@@ -87,7 +87,7 @@ half4 main(VS_OUTPUT In, float2 wpos : WPOS) : COLOR0 {
 
 	half f  = (half)1.0 - abs(NdotV);
 	half f2 = f * f;
-	color.xyz = lerp(color.xyz, h3tex2Dproj(sReflect, In.mirror.xyw), f2 * f2 * f * (half)0.88 + (half)0.12);
+	color.xyz = lerp(color.xyz, h3tex2Dproj(sReflect, In.mirror.xyw), f2 * f2 * (half)0.78 + (half)0.22); // (a little more mirror than the other platforms: 0.88 and 0.12, ^5)
 
 	half spec = saturate(((half)2.0 * NdotV * dot(normal, lightVec) - dot(viewVec, lightVec)) * (half)8.0 - (half)7.0); // ^8 = dot(reflect(-viewVec, normal), lightVec) ^ 64
 	spec *= spec; spec *= spec;
