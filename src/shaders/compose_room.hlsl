@@ -18,9 +18,6 @@ struct VS_OUTPUT {
 	half4  shade     : TEXCOORD2; // rgb in the shadow, alpha
 	half4  sun       : TEXCOORD3; // rgb the main light adds, fog
 	half3  lightVec  : TEXCOORD4;
-#ifdef UNDERWATER
-	float3 coord     : TEXCOORD5;
-#endif
 };
 
 #ifdef VERTEX
@@ -43,8 +40,12 @@ VS_OUTPUT main(VS_INPUT In) {
 	float3 map = In.aLight.rgb;
 	#ifdef UNDERWATER
 		map *= calcCausticsV(coord);
-		Out.coord = coord;
-		Out.sun.w = 1.0;
+		// applyFogUW
+		float  h    = coord.y - uParam.y;
+		float3 dir  = uViewPos.xyz - coord;
+		float  dist = lerp(length(dir), abs(h / normalize(dir).y), step(uViewPos.y, uParam.y));
+		float3 tint = lerp((float3)1.0, UNDERWATER_COLOR, clamp((dist + h) * WATER_COLOR_DIST, 0.0, 2.0));
+		Out.sun.w = saturate(1.0 / exp(dist * WATER_FOG_DIST));
 	#else
 		Out.sun.w = saturate(1.0 / exp(length((uViewPos.xyz - coord) * uFogParams.w)));
 	#endif
@@ -55,6 +56,11 @@ VS_OUTPUT main(VS_INPUT In) {
 	Out.shade.rgb = (uLightColor[1].xyz * light.x + uLightColor[2].xyz * light.y + uLightColor[3].xyz * light.z + ambient) * diffuse;
 	Out.shade.w   = uMaterial.w;
 	Out.sun.rgb   = (map - ambient) * diffuse;
+
+	#ifdef UNDERWATER
+		Out.shade.rgb *= tint;
+		Out.sun.rgb   *= tint;
+	#endif
 
 	Out.lightVec  = (uLightPos[0].xyz - coord) * uLightColor[0].w;
 	Out.lightProj = calcLightProj(coord);
@@ -81,9 +87,7 @@ half4 main(VS_OUTPUT In) : COLOR0 {
 	color.rgb *= In.shade.rgb + In.sun.rgb * shadow;
 
 	#ifdef UNDERWATER
-		float3 c = color.rgb;
-		applyFogUW(c, In.coord, WATER_FOG_DIST, WATER_COLOR_DIST);
-		color.rgb = c;
+		color.rgb = lerp(UNDERWATER_COLOR_H * (half)0.2, color.rgb, In.sun.w);
 	#else
 		color.rgb = lerp((half3)uFogParams.xyz, color.rgb, In.sun.w);
 	#endif

@@ -896,23 +896,29 @@ namespace GAPI {
                     sceGxmColorSurfaceInit(&colorSurface,
                         SceGxmColorFormat(desc.targetFormat),
                         isSwizzled ? SCE_GXM_COLOR_SURFACE_SWIZZLED : (isTiled ? SCE_GXM_COLOR_SURFACE_TILED : SCE_GXM_COLOR_SURFACE_LINEAR),
-                        SCE_GXM_COLOR_SURFACE_SCALE_NONE,
+                        (opt & OPT_SCREEN) && DISPLAY_MSAA ? SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE : SCE_GXM_COLOR_SURFACE_SCALE_NONE,
                         desc.bpp > 32 ? SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT : SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT,
                         aWidth, aHeight, aWidth, this->data);
 
-                    uint32 dsWidth  = ALIGNADDR(width,  SCE_GXM_TILE_SIZEX);
-                    uint32 dsHeight = ALIGNADDR(height, SCE_GXM_TILE_SIZEY);
+                    if (opt & OPT_SCREEN) {
+                        depthBufferData = SwapChain::depthBuffer.data;
+                        depthBufferUID  = uid; // (not ours to free)
+                        depthSurface    = SwapChain::depthBuffer.surface;
+                    } else {
+                        uint32 dsWidth  = ALIGNADDR(width,  SCE_GXM_TILE_SIZEX);
+                        uint32 dsHeight = ALIGNADDR(height, SCE_GXM_TILE_SIZEY);
 
-                    depthBufferData = Context::allocGPU(
-                        SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,
-                        4 * dsWidth * dsHeight,
-                        SCE_GXM_MEMORY_ATTRIB_RW,
-                        &depthBufferUID);
+                        depthBufferData = Context::allocGPU(
+                            SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,
+                            4 * dsWidth * dsHeight,
+                            SCE_GXM_MEMORY_ATTRIB_RW,
+                            &depthBufferUID);
 
-                    sceGxmDepthStencilSurfaceInit(&depthSurface,
-                        SCE_GXM_DEPTH_STENCIL_FORMAT_D16,
-                        SCE_GXM_DEPTH_STENCIL_SURFACE_TILED,
-                        dsWidth, depthBufferData, NULL);
+                        sceGxmDepthStencilSurfaceInit(&depthSurface,
+                            SCE_GXM_DEPTH_STENCIL_FORMAT_D16,
+                            SCE_GXM_DEPTH_STENCIL_SURFACE_TILED,
+                            dsWidth, depthBufferData, NULL);
+                    }
                 }
 
                 SceGxmRenderTargetParams params;
@@ -920,7 +926,7 @@ namespace GAPI {
                 params.width           = aWidth;
                 params.height          = aHeight;
                 params.scenesPerFrame  = 4; // (more scenes than this on one target in flight: sceGxmEndScene waits for the GPU)
-                params.multisampleMode = SCE_GXM_MULTISAMPLE_NONE;
+                params.multisampleMode = (opt & OPT_SCREEN) ? SceGxmMultisampleMode(DISPLAY_MSAA) : SCE_GXM_MULTISAMPLE_NONE;
                 params.driverMemBlock  = -1;
 
                 sceGxmCreateRenderTarget(&params, &renderTarget);
@@ -1268,15 +1274,22 @@ namespace GAPI {
         }
         hasScene = true;
 
+        bool loadDepth  = (Core::reqTarget.op & RT_LOAD_DEPTH);
+        bool storeDepth = (Core::reqTarget.op & RT_STORE_DEPTH);
+
+        SceGxmDepthStencilSurface *depthSurface = (!target || target == &defTarget) ? SwapChain::getDepthSurface() : &target->depthSurface;
+        sceGxmDepthStencilSurfaceSetForceLoadMode  ( depthSurface, loadDepth  ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED  : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED  );
+        sceGxmDepthStencilSurfaceSetForceStoreMode ( depthSurface, storeDepth ? SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_STORE_DISABLED );
+
         if (!target || target == &defTarget) {
             targetMultisample = SceGxmMultisampleMode(DISPLAY_MSAA);
             sceGxmBeginScene(Context::gxmContext, 0, SwapChain::defaultTarget, NULL, NULL,
                 SwapChain::getSyncObj(),
                 SwapChain::getColorSurface(),
-                SwapChain::getDepthSurface());
+                depthSurface);
         } else {
             ASSERT(target->opt & OPT_TARGET);
-            targetMultisample = SCE_GXM_MULTISAMPLE_NONE;
+            targetMultisample = (target->opt & OPT_SCREEN) ? SceGxmMultisampleMode(DISPLAY_MSAA) : SCE_GXM_MULTISAMPLE_NONE;
 
             uint32 flags = SCE_GXM_SCENE_VERTEX_TRANSFER_SYNC;
             if (target->opt & OPT_VERTEX) flags |= SCE_GXM_SCENE_FRAGMENT_SET_DEPENDENCY;
@@ -1284,13 +1297,7 @@ namespace GAPI {
 
             SceGxmColorSurface *colorSurface = (target->fmt == FMT_DEPTH || target->fmt == FMT_SHADOW) ? NULL : &target->colorSurface;
 
-            bool loadDepth  = (Core::reqTarget.op & RT_LOAD_DEPTH);
-            bool storeDepth = (Core::reqTarget.op & RT_STORE_DEPTH);
-
-            sceGxmDepthStencilSurfaceSetForceLoadMode  ( &target->depthSurface, loadDepth  ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED  : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED  );
-            sceGxmDepthStencilSurfaceSetForceStoreMode ( &target->depthSurface, storeDepth ? SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED : SCE_GXM_DEPTH_STENCIL_FORCE_STORE_DISABLED );
-
-            sceGxmBeginScene(Context::gxmContext, flags, target->renderTarget, NULL, NULL, NULL, colorSurface, &target->depthSurface);
+            sceGxmBeginScene(Context::gxmContext, flags, target->renderTarget, NULL, NULL, NULL, colorSurface, depthSurface);
         }
         active.viewport = short4(0, 0, 0, 0); // forcing viewport reset
     }
@@ -1317,6 +1324,12 @@ namespace GAPI {
         int sw = v.z / 2;
         int sh = v.w / 2;
         sceGxmSetViewport(Context::gxmContext, float(v.x + sw), float(sw), float(vh - v.y - sh), float(-sh), 0.0f, 1.0f);
+
+        if (active.target && (active.target->opt & OPT_SCREEN)) { // part of the texture: don't draw the rest
+            int top = vh - v.y - v.w;
+            sceGxmSetRegionClip(Context::gxmContext, SCE_GXM_REGION_CLIP_OUTSIDE, v.x, top, v.x + v.z - 1, top + v.w - 1);
+        } else
+            sceGxmSetRegionClip(Context::gxmContext, SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
     }
 
     void setScissor(const short4 &s) {

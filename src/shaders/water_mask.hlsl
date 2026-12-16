@@ -11,7 +11,11 @@ float4 main(VS_INPUT In) : POSITION {
 #else // PIXEL
 
 float4 main() : COLOR0 {
+#ifdef _GAPI_GXM
+	return uParam.x; // which surface is seen here
+#else
 	return 0.0;
+#endif
 }
 
 #endif
