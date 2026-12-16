@@ -441,6 +441,8 @@ struct WaterCache {
     struct Item {
         int     from, to, caust;
         float   timer;
+        int     tile;   // texels of the wave map for every sector
+        float   detail; // ... and for every unit
         bool    flip;
         bool    visible;
         bool    blank;
@@ -496,7 +498,7 @@ struct WaterCache {
             mask = caustics = data[0] = data[1] = NULL;
         }
 
-        Item(int from, int to) : from(from), to(to), caust(to), timer(SIMULATE_TIMESTEP), visible(true), blank(true) {
+        Item(int from, int to) : from(from), to(to), caust(to), timer(SIMULATE_TIMESTEP), tile(WATER_TILE_SIZE), detail(DETAIL), visible(true), blank(true) {
         #ifdef _GAPI_GXM
             sIndices = NULL; sVertices = NULL; sCount = 0;
         #endif
@@ -572,10 +574,15 @@ struct WaterCache {
             size = vec3(float((maxX - minX) * 512), 1.0f, float((maxZ - minZ) * 512)); // half size
             pos  = vec3(r.info.x + minX * 1024 + size.x, float(posY), r.info.z + minZ * 1024 + size.z);
 
-            int *mf = new int[4 * w * h * SQR(WATER_TILE_SIZE)];
-            memset(mf, 0, sizeof(int) * 4 * w * h * SQR(WATER_TILE_SIZE));
-            data[0] = new Texture(w * WATER_TILE_SIZE, h * WATER_TILE_SIZE, 1, FMT_RG_HALF, OPT_TARGET | OPT_VERTEX, mf);
-            data[1] = new Texture(w * WATER_TILE_SIZE, h * WATER_TILE_SIZE, 1, FMT_RG_HALF, OPT_TARGET | OPT_VERTEX);
+        #ifdef _GAPI_GXM // in the huge pools the waves alone would take more than a frame
+            if (w * h > 100) tile = WATER_TILE_SIZE / 2;
+        #endif
+            detail = tile / 1024.0f;
+
+            int *mf = new int[4 * w * h * SQR(tile)];
+            memset(mf, 0, sizeof(int) * 4 * w * h * SQR(tile));
+            data[0] = new Texture(w * tile, h * tile, 1, FMT_RG_HALF, OPT_TARGET | OPT_VERTEX, mf);
+            data[1] = new Texture(w * tile, h * tile, 1, FMT_RG_HALF, OPT_TARGET | OPT_VERTEX);
             delete[] mf;
 
             caustics = Core::settings.detail.water > Core::Settings::MEDIUM ? new Texture(512, 512, 1, FMT_RGBA, OPT_TARGET | OPT_DEPEND) : NULL;
@@ -656,7 +663,7 @@ struct WaterCache {
             if (level->rooms[i].alternateRoom > -1) {
                 int j = 0;
                 while (j < count) {
-                    if (items[j].from == i || items[j].to == i) {
+                    if (items[j].from == i || items[j].to == i || level->rooms[items[j].to].waterLevelSurface != TR::NO_WATER) { // (any of the rooms above)
                         items[j].deinit();
                         items[j] = items[--count];
                     } else
@@ -693,7 +700,8 @@ struct WaterCache {
 
         for (int i = 0; i < count; i++) {
             Item &item = items[i];
-            if (item.from == from && item.to == to) {
+            // (an item has the whole surface of its underwater room: with more rooms above it was made, and drawn, once for each of them)
+            if (item.to == to && (item.from == from || level->rooms[to].waterLevelSurface != TR::NO_WATER)) {
                 if (!item.visible) {
                     visible++;
                     item.visible = true;
@@ -733,7 +741,7 @@ struct WaterCache {
     void drop(Item &item) { 
         if (!dropCount) return;
 
-        vec2 s(item.size.x * DETAIL * 2.0f, item.size.z * DETAIL * 2.0f);
+        vec2 s(item.size.x * item.detail * 2.0f, item.size.z * item.detail * 2.0f);
 
         game->setShader(Core::passWater, Shader::WATER_DROP);
 
@@ -745,10 +753,10 @@ struct WaterCache {
             Drop &drop = drops[i];
 
             vec3 p;
-            p.x = (drop.pos.x - (item.pos.x - item.size.x)) * DETAIL;
-            p.z = (drop.pos.z - (item.pos.z - item.size.z)) * DETAIL;
+            p.x = (drop.pos.x - (item.pos.x - item.size.x)) * item.detail;
+            p.z = (drop.pos.z - (item.pos.z - item.size.z)) * item.detail;
 
-            Core::active.shader->setParam(uParam, vec4(p.x, p.z, drop.radius * DETAIL, -drop.strength));
+            Core::active.shader->setParam(uParam, vec4(p.x, p.z, drop.radius * item.detail, -drop.strength));
 
             Core::setTarget(item.data[1], NULL, RT_STORE_COLOR);
             Core::setViewport(0, 0, int(s.x + 0.5f), int(s.y + 0.5f));
@@ -763,12 +771,16 @@ struct WaterCache {
     void step(Item &item) {
         if (item.timer < SIMULATE_TIMESTEP) return;
 
-        vec2 s(item.size.x * DETAIL * 2.0f, item.size.z * DETAIL * 2.0f);
+        vec2 s(item.size.x * item.detail * 2.0f, item.size.z * item.detail * 2.0f);
 
         game->setShader(Core::passWater, Shader::WATER_SIMULATE);
-        Core::active.shader->setParam(uParam, vec4(0.995f, 1.0f, randf() * 0.5f, Core::params.x));
+        Core::active.shader->setParam(uParam, vec4(1.4f * SQR(item.tile / float(WATER_TILE_SIZE)), 1.0f, randf() * 0.5f, Core::params.x));
         Core::active.shader->setParam(uTexParam, vec4(1.0f / item.data[0]->width, 1.0f / item.data[0]->height, s.x / item.data[0]->width, s.y / item.data[0]->height));
         Core::active.shader->setParam(uRoomSize, vec4(1.0f / item.mask->origWidth, 1.0f / item.mask->origHeight, float(item.mask->origWidth) / item.mask->width, float(item.mask->origHeight) / item.mask->height));
+
+    #ifdef _GAPI_GXM // when the game is late, more steps would make it later
+        if (item.timer > SIMULATE_TIMESTEP * 2.5f) item.timer = SIMULATE_TIMESTEP * 2.5f;
+    #endif
 
         while (item.timer >= SIMULATE_TIMESTEP) {
         // water step
@@ -790,10 +802,11 @@ struct WaterCache {
         vec4 rPosScale[2] = { vec4(0.0f), vec4(32767.0f / PLANE_DETAIL) };
         Core::active.shader->setParam(uPosScale, rPosScale[0], 2);
 
-        float sx = item.size.x * DETAIL / (item.data[0]->width  / 2);
-        float sz = item.size.z * DETAIL / (item.data[0]->height / 2);
+        float sx = item.size.x * item.detail / (item.data[0]->width  / 2);
+        float sz = item.size.z * item.detail / (item.data[0]->height / 2);
 
-        Core::active.shader->setParam(uTexParam, vec4(1.0f / item.data[0]->width, 1.0f / item.data[0]->height, sx, sz));
+        float k = item.tile / float(WATER_TILE_SIZE);
+        Core::active.shader->setParam(uTexParam, vec4(k / item.data[0]->width, k / item.data[0]->height, sx, sz));
 
         item.caustics->unbind(sReflect);
         Core::setTarget(item.caustics, NULL, RT_CLEAR_COLOR | RT_STORE_COLOR);
@@ -889,7 +902,7 @@ struct WaterCache {
 
     // when the water fills the screen everything is drawn twice: the scene behind it gets a few pixels less
         void updateScale() {
-            float t = clamp((getCoverage() - 0.45f) / 0.35f, 0.0f, 1.0f);
+            float t = clamp((getCoverage() - 0.25f) / 0.35f, 0.0f, 1.0f);
             scale = 1.0f - int(t * (1.0f - WATER_MIN_SCALE) * 32.0f + 0.5f) / 32.0f;
         }
 #endif
@@ -1111,10 +1124,11 @@ struct WaterCache {
             Core::active.shader->setParam(uParam, vec4(float(refract->origWidth) / refract->width, float(refract->origHeight) / refract->height, 0.05f, getMaskID(i)));
         #endif
 
-            float sx = item.size.x * DETAIL / (item.data[0]->width  / 2);
-            float sz = item.size.z * DETAIL / (item.data[0]->height / 2);
+            float sx = item.size.x * item.detail / (item.data[0]->width  / 2);
+            float sz = item.size.z * item.detail / (item.data[0]->height / 2);
 
-            Core::active.shader->setParam(uTexParam, vec4(1.0f / item.data[0]->width, 1.0f / item.data[0]->height, sx, sz));
+            float k = item.tile / float(WATER_TILE_SIZE); // the slope is always taken at the same distance
+            Core::active.shader->setParam(uTexParam, vec4(k / item.data[0]->width, k / item.data[0]->height, sx, sz));
             Core::active.shader->setParam(uRoomSize, vec4(1.0f / item.mask->origWidth, 1.0f / item.mask->origHeight, float(item.mask->origWidth) / item.mask->width, float(item.mask->origHeight) / item.mask->height));
 
             refract->bind(sDiffuse);
