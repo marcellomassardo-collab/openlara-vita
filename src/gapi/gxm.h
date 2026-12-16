@@ -15,6 +15,10 @@
 #define DISPLAY_HEIGHT          544
 #define DISPLAY_STRIDE          1024
 #define DISPLAY_BUFFER_COUNT    3
+
+#ifndef DISPLAY_MSAA
+    #define DISPLAY_MSAA        2   // the screen's samples are 1x1 (0), 1x2 (1) or 2x2 (2): the tiles are resolved inside the GPU
+#endif
 #define DISPLAY_COLOR_FORMAT    SCE_GXM_COLOR_FORMAT_A8B8G8R8
 #define DISPLAY_PIXEL_FORMAT    SCE_DISPLAY_PIXELFORMAT_A8B8G8R8
 
@@ -346,7 +350,7 @@ namespace GAPI {
             params.width           = DISPLAY_WIDTH;
             params.height          = DISPLAY_HEIGHT;
             params.scenesPerFrame  = 4; // (more scenes than this on one target in flight: sceGxmEndScene waits for the GPU)
-            params.multisampleMode = SCE_GXM_MULTISAMPLE_NONE;
+            params.multisampleMode = SceGxmMultisampleMode(DISPLAY_MSAA);
             params.driverMemBlock  = -1;
 
             sceGxmCreateRenderTarget(&params, &defaultTarget);
@@ -363,7 +367,7 @@ namespace GAPI {
                 sceGxmColorSurfaceInit(&color.surface,
                     DISPLAY_COLOR_FORMAT,
                     SCE_GXM_COLOR_SURFACE_LINEAR,
-                    SCE_GXM_COLOR_SURFACE_SCALE_NONE,
+                    DISPLAY_MSAA ? SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE : SCE_GXM_COLOR_SURFACE_SCALE_NONE,
                     SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT,
                     DISPLAY_WIDTH,
                     DISPLAY_HEIGHT,
@@ -373,8 +377,8 @@ namespace GAPI {
                 sceGxmSyncObjectCreate(&color.syncObj);
             }
 
-            uint32 dsWidth   = ALIGNADDR(DISPLAY_WIDTH,  SCE_GXM_TILE_SIZEX);
-            uint32 dsHeight  = ALIGNADDR(DISPLAY_HEIGHT, SCE_GXM_TILE_SIZEY);
+            uint32 dsWidth   = ALIGNADDR(DISPLAY_WIDTH,  SCE_GXM_TILE_SIZEX) * (DISPLAY_MSAA > 1 ? 2 : 1);
+            uint32 dsHeight  = ALIGNADDR(DISPLAY_HEIGHT, SCE_GXM_TILE_SIZEY) * (DISPLAY_MSAA > 0 ? 2 : 1);
 
             depthBuffer.data = Context::allocGPU(
                 SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,
@@ -450,7 +454,10 @@ namespace GAPI {
         98, // uContacts
     };
 
+    SceGxmMultisampleMode targetMultisample = SCE_GXM_MULTISAMPLE_NONE; // of the bound target
+
     struct Shader {
+        SceGxmMultisampleMode  multisample;
         SceGxmVertexProgram    *vp;
         SceGxmShaderPatcherId  vpUID;
         SceGxmProgram          *vpPtr, *fpPtr;
@@ -458,7 +465,7 @@ namespace GAPI {
         struct PSO {
             SceGxmFragmentProgram  *fp;
             SceGxmShaderPatcherId  fpUID;
-        } pso[2 * bmMAX];
+        } pso[2 * 2 * bmMAX]; // blend modes, without a color channel, for the multisampled screen
 
         const SceGxmProgramParameter *vParams[uMAX];
         const SceGxmProgramParameter *fParams[uMAX];
@@ -602,6 +609,7 @@ namespace GAPI {
             }
 
             colorMask = blendMode = -1;
+            multisample = SCE_GXM_MULTISAMPLE_NONE;
         }
 
         void deinit() {
@@ -619,8 +627,9 @@ namespace GAPI {
         }
 
         void setBlendInfo(int colorMask, int blendMode) {
-            if (this->colorMask == colorMask && this->blendMode == blendMode)
+            if (this->colorMask == colorMask && this->blendMode == blendMode && this->multisample == targetMultisample)
                 return;
+            this->multisample = targetMultisample;
             this->colorMask = colorMask;
             this->blendMode = blendMode;
 
@@ -639,6 +648,10 @@ namespace GAPI {
 
             if (colorMask != SCE_GXM_COLOR_MASK_ALL) {
                 psoIndex += bmMAX;
+            }
+
+            if (multisample != SCE_GXM_MULTISAMPLE_NONE) {
+                psoIndex += 2 * bmMAX;
             }
 
             PSO &p = pso[psoIndex];
@@ -680,7 +693,7 @@ namespace GAPI {
 
         void createFP(PSO &p, SceGxmBlendInfo *blendInfo) {
             sceGxmShaderPatcherRegisterProgram(shaderPatcher, fpPtr, &p.fpUID);
-            sceGxmShaderPatcherCreateFragmentProgram(shaderPatcher, p.fpUID, outputFmt, SCE_GXM_MULTISAMPLE_NONE, blendInfo, vpPtr, &p.fp);
+            sceGxmShaderPatcherCreateFragmentProgram(shaderPatcher, p.fpUID, outputFmt, multisample, blendInfo, vpPtr, &p.fp);
         }
 
         void bind() {
@@ -1256,12 +1269,14 @@ namespace GAPI {
         hasScene = true;
 
         if (!target || target == &defTarget) {
+            targetMultisample = SceGxmMultisampleMode(DISPLAY_MSAA);
             sceGxmBeginScene(Context::gxmContext, 0, SwapChain::defaultTarget, NULL, NULL,
                 SwapChain::getSyncObj(),
                 SwapChain::getColorSurface(),
                 SwapChain::getDepthSurface());
         } else {
             ASSERT(target->opt & OPT_TARGET);
+            targetMultisample = SCE_GXM_MULTISAMPLE_NONE;
 
             uint32 flags = SCE_GXM_SCENE_VERTEX_TRANSFER_SYNC;
             if (target->opt & OPT_VERTEX) flags |= SCE_GXM_SCENE_FRAGMENT_SET_DEPENDENCY;
