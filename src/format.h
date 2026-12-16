@@ -4726,6 +4726,9 @@ namespace TR {
 
             remapMeshOffsetsToIndices();
 
+            if (version & VER_TR1)
+                initBraid();
+
             delete[] meshData;
             meshData = NULL;
 
@@ -4836,6 +4839,98 @@ namespace TR {
             delete stream;
         }
 
+
+    // TR1 has no braid (only an unfinished one, in Lost Valley): make it, with the texture of Lara's hair
+        void initBraid() {
+            enum { SEGMENTS = 6, SIDES = 6, RINGS = 3, LENGTH = 34 };
+
+            int laraIndex = -1, braidIndex = -1;
+            for (int i = 0; i < modelsCount; i++) {
+                if (models[i].type == Entity::LARA)       laraIndex  = i;
+                if (models[i].type == Entity::LARA_BRAID) braidIndex = i;
+            }
+
+            if (laraIndex == -1 || models[laraIndex].mCount != 15 || meshesCount + SEGMENTS > MAX_MESHES) return;
+
+            const Mesh &head = meshes[meshOffsets[models[laraIndex].mStart + 14]];
+            if (!head.rCount || head.faces[0].colored) return;
+
+            if (braidIndex == -1) {
+                Model *m = new Model[modelsCount + 1];
+                memcpy(m, models, sizeof(Model) * modelsCount);
+                delete[] models;
+                models     = m;
+                braidIndex = modelsCount++;
+                memset(&models[braidIndex], 0, sizeof(Model));
+                models[braidIndex].type      = Entity::LARA_BRAID;
+                models[braidIndex].index     = braidIndex;
+                models[braidIndex].animation = 0xFFFF;
+            }
+
+            int32  *offsets = new int32[meshOffsetsCount + SEGMENTS];
+            uint32 *nodes   = new uint32[nodesDataSize + (SEGMENTS - 1) * 4];
+            memcpy(offsets, meshOffsets, sizeof(int32) * meshOffsetsCount);
+            memcpy(nodes,   nodesData,   sizeof(uint32) * nodesDataSize);
+            delete[] meshOffsets;
+            delete[] nodesData;
+            meshOffsets = offsets;
+            nodesData   = nodes;
+
+            Model &model = models[braidIndex];
+            model.mCount = SEGMENTS;
+            model.mStart = meshOffsetsCount;
+            model.node   = nodesDataSize;
+
+            for (int i = 0; i < SEGMENTS - 1; i++) {
+                Node node;
+                node.flags = 0;
+                node.x = node.y = 0;
+                node.z = LENGTH;
+                memcpy(nodesData + nodesDataSize, &node, sizeof(node));
+                nodesDataSize += 4;
+            }
+
+            for (int i = 0; i < SEGMENTS; i++) {
+                meshOffsets[meshOffsetsCount++] = meshesCount;
+
+                Mesh &mesh = meshes[meshesCount++];
+                mesh.offset      = -1;
+                mesh.center      = short3(0, 0, LENGTH / 2);
+                mesh.radius      = LENGTH / 2;
+                mesh.flags.value = 0;
+                mesh.vCount      = RINGS * SIDES;
+                mesh.rCount      = (RINGS - 1) * SIDES;
+                mesh.tCount      = 0;
+                mesh.fCount      = mesh.rCount;
+                mesh.vertices    = new Mesh::Vertex[mesh.vCount];
+                mesh.faces       = new Face[mesh.fCount];
+
+                for (int r = 0; r < RINGS; r++) {
+                    float t      = i + r / float(RINGS - 1);
+                    float radius = 12.0f - t;                   // thinner and thinner,
+                    if (r == 1)        radius *= 1.3f;          // with a knot in every piece
+                    if (t == SEGMENTS) radius  = 1.5f;
+
+                    for (int s = 0; s < SIDES; s++) {
+                        float a = s * PI2 / SIDES;
+                        Mesh::Vertex &v = mesh.vertices[r * SIDES + s];
+                        v.coord  = short4(int16(cosf(a) * radius), int16(sinf(a) * radius), int16(r * LENGTH / (RINGS - 1)), 0x1FFF);
+                        v.normal = short4(int16(cosf(a) * 16383.0f), int16(sinf(a) * 16383.0f), 0, 1);
+                    }
+                }
+
+                for (int r = 0; r < RINGS - 1; r++)
+                    for (int s = 0; s < SIDES; s++) {
+                        Face &f = mesh.faces[r * SIDES + s];
+                        int n = (s + 1) % SIDES;
+                        f.flags       = head.faces[0].flags;
+                        f.vertices[0] = (r + 1) * SIDES + n;
+                        f.vertices[1] = (r + 1) * SIDES + s;
+                        f.vertices[2] = r * SIDES + s;
+                        f.vertices[3] = r * SIDES + n;
+                    }
+            }
+        }
 
         void initExtra() {
         // get special models indices
