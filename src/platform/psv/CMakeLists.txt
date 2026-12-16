@@ -13,8 +13,6 @@ project(OpenLara)
 
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
-set(VITA_APP_NAME "OpenLara")
-set(VITA_TITLEID  "OPENLARA1")
 set(VITA_VERSION  "01.00")
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g -O3 -Wall")
@@ -50,11 +48,27 @@ target_link_libraries(OpenLara
 
 
 vita_create_self(OpenLara.self OpenLara)
-vita_create_vpk(OpenLara.vpk ${VITA_TITLEID} OpenLara.self
-  VERSION ${VITA_VERSION}
-  NAME ${VITA_APP_NAME}
-  FILE sce_sys/icon0.png sce_sys/icon0.png
-  FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
-  FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
-  FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
-)
+# the same program twice, so that each game has its own bubble, data folder and saves
+foreach(n 1 2)
+  if(n EQUAL 1)
+    set(VITA_APP_NAME "OpenLara")
+    set(SYS sce_sys)
+  else()
+    set(VITA_APP_NAME "OpenLara 2")
+    set(SYS sce_sys2)
+  endif()
+  set(VPK OpenLara${n}.vpk)
+  set(SFO ${CMAKE_CURRENT_BINARY_DIR}/param${n}.sfo)
+  add_custom_command(OUTPUT ${VPK}
+    COMMAND vita-mksfoex -d PARENTAL_LEVEL=1 -s APP_VER=${VITA_VERSION} -s TITLE_ID=OPENLARA${n} ${VITA_APP_NAME} ${SFO}
+    COMMAND vita-pack-vpk -s ${SFO} -b OpenLara.self
+      -a ${CMAKE_CURRENT_SOURCE_DIR}/${SYS}/icon0.png=sce_sys/icon0.png
+      -a ${CMAKE_CURRENT_SOURCE_DIR}/${SYS}/livearea/contents/bg.png=sce_sys/livearea/contents/bg.png
+      -a ${CMAKE_CURRENT_SOURCE_DIR}/${SYS}/livearea/contents/startup.png=sce_sys/livearea/contents/startup.png
+      -a ${CMAKE_CURRENT_SOURCE_DIR}/${SYS}/livearea/contents/template.xml=sce_sys/livearea/contents/template.xml
+      ${VPK}
+    DEPENDS OpenLara.self ${SYS}/icon0.png ${SYS}/livearea/contents/bg.png ${SYS}/livearea/contents/startup.png
+    VERBATIM)
+  add_custom_target(vpk${n} ALL DEPENDS ${VPK})
+  add_dependencies(vpk${n} OpenLara.self-self)
+endforeach()
