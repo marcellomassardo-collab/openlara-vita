@@ -63,8 +63,6 @@ void osJoyVibrate(int index, float L, float R)
 void inputInit()
 {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-    sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
-    sceTouchEnableTouchForce(SCE_TOUCH_PORT_FRONT);
 }
 
 void inputUpdate()
@@ -92,37 +90,6 @@ void inputUpdate()
     if (fabsf(stickR.x) < 0.3f && fabsf(stickR.y) < 0.3f) stickR = vec2(0.0f);
     Input::setJoyPos(0, jkL, stickL);
     Input::setJoyPos(0, jkR, stickR);
-
-// touch
-    SceTouchData touch;
-    sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
-
-    bool touchState[COUNT(Input::touch)];
-    for (int i = 0; i < COUNT(Input::touch); i++)
-    {
-        touchState[i] = Input::down[ikTouchA + i];
-    }
-
-    for (int i = 0; i < touch.reportNum; i++)
-    {
-        SceTouchReport &t = touch.report[i];
-
-        InputKey key = Input::getTouch(t.id);
-        if (key == ikNone) continue;
-
-        Input::setPos(key, vec2(t.x * (DISPLAY_WIDTH / 1920.0f), t.y * (DISPLAY_HEIGHT / 1080.0f)));
-        Input::setDown(key, true);
-
-        touchState[key - ikTouchA] = false;
-    }
-
-    for (int i = 0; i < COUNT(Input::touch); i++)
-    {
-        if (touchState[i])
-        {
-            Input::setDown(InputKey(ikTouchA + i), false);
-        }
-    }
 }
 
 bool sndTerm;
