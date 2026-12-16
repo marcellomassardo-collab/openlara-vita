@@ -45,6 +45,7 @@ target_link_libraries(OpenLara
   SceAudio_stub 
   SceTouch_stub
   SceAppUtil_stub
+  SceAppMgr_stub
 )
 
 
