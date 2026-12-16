@@ -241,9 +241,18 @@ int main()
     sceKernelChangeThreadVfpException(0x0800009FU, 0x0);
 
     cacheDir[0] = saveDir[0] = contentDir[0] = 0;
-    strcpy(cacheDir,    "ux0:data/OpenLara/");
-    strcpy(saveDir,     "ux0:data/OpenLara/");
-    strcpy(contentDir,  "ux0:data/OpenLara/");
+    // a copy of the app with its own title id may have its own game and saves
+    char titleID[16] = {};
+    sceAppMgrAppParamGetString(0, 12, titleID, sizeof(titleID));
+    sprintf(contentDir, "ux0:data/%s/", titleID);
+
+    SceIoStat stat;
+    if (!titleID[0] || sceIoGetstat(contentDir, &stat) < 0)
+    {
+        strcpy(contentDir, "ux0:data/OpenLara/");
+    }
+    strcpy(cacheDir, contentDir);
+    strcpy(saveDir,  contentDir);
 
     Stream::init();
 
