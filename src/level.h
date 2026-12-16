@@ -2683,7 +2683,10 @@ struct Level : IGame {
             int clearFlags = RT_STORE_COLOR;
 
             if (screen) {
-                clearFlags |= RT_CLEAR_COLOR | RT_CLEAR_DEPTH | RT_STORE_DEPTH;
+                clearFlags |= RT_CLEAR_COLOR | RT_CLEAR_DEPTH;
+            #ifndef _GAPI_GXM
+                clearFlags |= RT_STORE_DEPTH;
+            #endif
             }
 
             #ifndef EARLY_CLEAR
@@ -2691,6 +2694,14 @@ struct Level : IGame {
             #endif
 
             Core::setTarget(screen, NULL, clearFlags); // render to screen texture or back buffer
+        #ifdef _GAPI_GXM
+            if (screen) {
+                waterCache->updateScale();
+                int w = int(screen->width  * waterCache->scale);
+                int h = int(screen->height * waterCache->scale);
+                Core::setViewport(0, screen->height - h, w, h);
+            }
+        #endif
             Core::validateRenderState();
             setupBinding();
         }
@@ -2710,6 +2721,14 @@ struct Level : IGame {
             Core::Pass pass = Core::pass;
             if (!camera->isUnderwater())
                 waterCache->renderRays();
+        #ifdef _GAPI_GXM
+            if (!camera->isUnderwater()) { // (the depth buffer isn't there after the copy)
+                setupBinding();
+                renderAdditive(roomsList, roomsCount);
+                Core::setFog(FOG_NONE);
+                Core::setBlendMode(bmNone);
+            }
+        #endif
             waterCache->renderMask();
             waterCache->copyScreenToRefraction();
             setMainLight(player);
@@ -2721,7 +2740,11 @@ struct Level : IGame {
             setupBinding();
         }
 
+    #ifdef _GAPI_GXM
+        if (!camera->isUnderwater() && !screen)
+    #else
         if (!camera->isUnderwater())
+    #endif
             renderAdditive(roomsList, roomsCount);
     
         Core::setFog(FOG_NONE);
@@ -2730,11 +2753,13 @@ struct Level : IGame {
 
         Core::Pass pass = Core::pass;
 
+    #ifndef _GAPI_GXM // (already there)
         if (water && waterCache && waterCache->visible && screen) {
             Core::setTarget(NULL, NULL, RT_CLEAR_DEPTH | RT_STORE_COLOR);
             Core::validateRenderState();
             waterCache->blitTexture(screen);
         }
+    #endif
 
         if (showUI) {
             renderUI();

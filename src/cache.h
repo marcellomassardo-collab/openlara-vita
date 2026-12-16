@@ -449,11 +449,57 @@ struct WaterCache {
         Texture *caustics;
         Texture *data[2];
 
+    #ifdef _GAPI_GXM // the sectors with water, to draw them and nothing else (dropping pixels in the shader is slow)
+        Index   *sIndices;
+        Vertex  *sVertices;
+        int     sCount;
+
+        void initSurface(const uint8 *m, int w, int h) {
+            sIndices  = new Index[w * h * 6];
+            sVertices = new Vertex[w * h * 4];
+            sCount    = 0;
+
+            for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++) {
+                    if (!m[z * w + x]) continue;
+                    int start = x;
+                    while (x + 1 < w && m[z * w + x + 1]) x++;
+
+                    int16 x0 = int16(start   * 65534 / w - 32767);
+                    int16 x1 = int16((x + 1) * 65534 / w - 32767);
+                    int16 z0 = int16(z       * 65534 / h - 32767);
+                    int16 z1 = int16((z + 1) * 65534 / h - 32767);
+
+                    Vertex *v = sVertices + sCount * 4;
+                    memset(v, 0, sizeof(Vertex) * 4);
+                    v[0].coord = short4(x0, z1, 0, 1);
+                    v[1].coord = short4(x1, z1, 0, 1);
+                    v[2].coord = short4(x1, z0, 0, 1);
+                    v[3].coord = short4(x0, z0, 0, 1);
+
+                    static const int quad[6] = { 0, 1, 2, 0, 2, 3 };
+                    for (int i = 0; i < 6; i++)
+                        sIndices[sCount * 6 + i] = sCount * 4 + quad[i];
+                    sCount++;
+                }
+        }
+
+        void renderSurface(IGame *game) {
+            game->getMesh()->renderBuffer(sIndices, sCount * 6, sVertices, sCount * 4);
+        }
+    #endif
+
         Item() {
+        #ifdef _GAPI_GXM
+            sIndices = NULL; sVertices = NULL; sCount = 0;
+        #endif
             mask = caustics = data[0] = data[1] = NULL;
         }
 
         Item(int from, int to) : from(from), to(to), caust(to), timer(SIMULATE_TIMESTEP), visible(true), blank(true) {
+        #ifdef _GAPI_GXM
+            sIndices = NULL; sVertices = NULL; sCount = 0;
+        #endif
             mask = caustics = data[0] = data[1] = NULL;
         }
 
@@ -518,6 +564,9 @@ struct WaterCache {
                     m[(x - minX) + w * (z - minZ)] = hasWater ? 0xFF : 0x00; // TODO: flow map
                 }
             mask = new Texture(w, h, 1, FMT_LUMINANCE, OPT_NEAREST, m);
+        #ifdef _GAPI_GXM
+            initSurface(m, w, h);
+        #endif
             delete[] m;
 
             size = vec3(float((maxX - minX) * 512), 1.0f, float((maxZ - minZ) * 512)); // half size
@@ -539,11 +588,23 @@ struct WaterCache {
             delete data[1];
             delete caustics;
             delete mask;
+        #ifdef _GAPI_GXM
+            delete[] sIndices;
+            delete[] sVertices;
+            sIndices = NULL; sVertices = NULL; sCount = 0;
+        #endif
             mask = caustics = data[0] = data[1] = NULL;
         }
 
     } items[MAX_SURFACES];
     int count, visible;
+
+#ifdef _GAPI_GXM
+    float  scale; // of the scene behind the water
+    int    reflectFrame, reflectRoom;
+    uint32 reflectMask;
+    vec3   reflectPos;
+#endif
 
     int dropCount;
     struct Drop {
@@ -556,6 +617,10 @@ struct WaterCache {
 
     WaterCache(IGame *game) : game(game), level(game->getLevel()), screen(NULL), refract(NULL), count(0), dropCount(0) {
         reflect = new Texture(512, 512, 1, FMT_RGBA, OPT_TARGET);
+    #ifdef _GAPI_GXM
+        reflectFrame = -2;
+        scale = 1.0f;
+    #endif
     }
 
     ~WaterCache() {
@@ -776,6 +841,59 @@ struct WaterCache {
         }
     }
 
+    float getMaskID(int index) { // alpha of the pixels where this surface is seen
+        return index * 4.0f / 255.0f;
+    }
+
+#ifdef _GAPI_GXM
+    #ifndef WATER_MIN_SCALE
+        #define WATER_MIN_SCALE 0.75f
+    #endif
+
+    // part of the screen behind the water surfaces, 0..1
+        float getCoverage() {
+            float area = 0.0f;
+            for (int i = 0; i < count; i++) {
+                Item &item = items[i];
+                if (!item.visible || item.blank) continue;
+                for (int j = 0; j < item.sCount; j++) {
+                    vec4 poly[2][12];
+                    int  n = 4, cur = 0;
+                    for (int k = 0; k < 4; k++) {
+                        const short4 &c = item.sVertices[j * 4 + k].coord;
+                        poly[0][k] = Core::mViewProj * vec4(item.pos.x + c.x / 32767.0f * item.size.x, item.pos.y, item.pos.z + c.y / 32767.0f * item.size.z, 1.0f);
+                    }
+                    for (int p = 0; p < 5 && n; p++) { // clip by w, left, right, bottom, top
+                        vec4 *src = poly[cur], *dst = poly[cur ^ 1];
+                        int m = 0;
+                        for (int k = 0; k < n; k++) {
+                            const vec4 &a = src[k], &b = src[(k + 1) % n];
+                            float da = p == 0 ? a.w - 1.0f : p == 1 ? a.w + a.x : p == 2 ? a.w - a.x : p == 3 ? a.w + a.y : a.w - a.y;
+                            float db = p == 0 ? b.w - 1.0f : p == 1 ? b.w + b.x : p == 2 ? b.w - b.x : p == 3 ? b.w + b.y : b.w - b.y;
+                            if (da >= 0.0f) dst[m++] = a;
+                            if ((da >= 0.0f) != (db >= 0.0f)) dst[m++] = a + (b - a) * (da / (da - db));
+                        }
+                        n = m;
+                        cur ^= 1;
+                    }
+                    float s = 0.0f;
+                    for (int k = 0; k < n; k++) {
+                        const vec4 &a = poly[cur][k], &b = poly[cur][(k + 1) % n];
+                        s += (a.x * b.y - b.x * a.y) / (a.w * b.w);
+                    }
+                    area += fabsf(s) * 0.5f * 0.25f;
+                }
+            }
+            return min(area, 1.0f);
+        }
+
+    // when the water fills the screen everything is drawn twice: the scene behind it gets a few pixels less
+        void updateScale() {
+            float t = clamp((getCoverage() - 0.45f) / 0.35f, 0.0f, 1.0f);
+            scale = 1.0f - int(t * (1.0f - WATER_MIN_SCALE) * 32.0f + 0.5f) / 32.0f;
+        }
+#endif
+
     void renderMask() {
         if (!visible) return;
         PROFILE_MARKER("WATER_MASK");
@@ -784,7 +902,9 @@ struct WaterCache {
         Core::active.shader->setParam(uTexParam, vec4(1.0f));
 
         Core::setColorWrite(false, false, false, true);
+    #ifndef _GAPI_GXM // (the nearest surface wins)
         Core::setDepthWrite(false);
+    #endif
         Core::setCullMode(cmNone);
         Core::setBlendMode(bmNone);
 
@@ -795,7 +915,12 @@ struct WaterCache {
             vec4 rPosScale[2] = { vec4(item.pos, 0.0f), vec4(item.size, 1.0) };
             Core::active.shader->setParam(uPosScale, rPosScale[0], 2);
 
+        #ifdef _GAPI_GXM
+            Core::active.shader->setParam(uParam, vec4(getMaskID(i)));
+            item.renderSurface(game);
+        #else
             game->getMesh()->renderQuad();
+        #endif
         }
 
         Core::setColorWrite(true, true, true, true);
@@ -811,17 +936,33 @@ struct WaterCache {
         if (!refract || w != refract->origWidth || h != refract->origHeight) {
             PROFILE_MARKER("WATER_REFRACT_INIT");
             delete refract;
+        #ifdef _GAPI_GXM
+            screen  = NULL;
+            refract = new Texture(w, h, 1, FMT_RGBA, OPT_TARGET | OPT_SCREEN); // the scene is drawn here, the water and what follows on the screen
+        #else
             refract = new Texture(w, h, 1, FMT_RGBA, OPT_TARGET);
-        #ifdef USE_SCREEN_TEX
+        #endif
+        #if defined(USE_SCREEN_TEX) && !defined(_GAPI_GXM)
             delete screen;
             screen = new Texture(w, h, 1, FMT_RGBA, OPT_TARGET);
         #endif
         }
+    #ifdef _GAPI_GXM
+        return refract;
+    #else
         return screen;
+    #endif
     }
 
     void copyScreenToRefraction() {
         PROFILE_MARKER("WATER_REFRACT_COPY");
+    #ifdef _GAPI_GXM
+    // no copies: the scene goes to the screen and the water over it, where the mask (alpha) says that it is seen (no depth buffer to store and load)
+        Core::setTarget(NULL, NULL, RT_LOAD_COLOR | RT_CLEAR_DEPTH | RT_STORE_COLOR);
+        Core::validateRenderState();
+        blitTexture(refract, false, scale);
+        return;
+    #endif
     // get refraction texture
         int x, y;
         if (!screen) {
@@ -876,6 +1017,22 @@ struct WaterCache {
             if (item.visible && item.blank)
                 item.init(game);
         }
+
+    #ifdef _GAPI_GXM // a new reflection every other frame (every four when the water fills the screen: from above there is little of it), but at once when the view jumps
+        {
+            Camera *camera = (Camera*)game->getCamera();
+            uint32 mask = 0;
+            for (int i = 0; i < count; i++)
+                if (items[i].visible) mask |= 1 << i;
+            bool keep = int(Core::stats.frameIndex) - reflectFrame < (scale < 0.9f ? 4 : 2) && reflectMask == mask && reflectRoom == camera->getRoomIndex() &&
+                        (camera->eye.pos - reflectPos).length2() < 256.0f * 256.0f;
+            if (keep) return;
+            reflectFrame = Core::stats.frameIndex;
+            reflectMask  = mask;
+            reflectRoom  = camera->getRoomIndex();
+            reflectPos   = camera->eye.pos;
+        }
+    #endif
 
     // render mirror reflection
         Core::setTarget(reflect, NULL, RT_CLEAR_COLOR | RT_CLEAR_DEPTH | RT_STORE_COLOR);
@@ -937,6 +1094,9 @@ struct WaterCache {
     void compose() {
         if (!visible) return;
         PROFILE_MARKER("WATER_COMPOSE");
+    #ifdef _GAPI_GXM
+        bool first = true;
+    #endif
         for (int i = 0; i < count; i++) {
             Item &item = items[i];
             if (!item.visible) continue;
@@ -945,7 +1105,11 @@ struct WaterCache {
             game->setShader(Core::passWater, Shader::WATER_COMPOSE);
             Core::updateLights();
 
-            Core::active.shader->setParam(uParam, vec4(float(refract->origWidth) / refract->width, float(refract->origHeight) / refract->height, 0.05f, 0.0f));
+        #ifdef _GAPI_GXM
+            Core::active.shader->setParam(uParam, vec4(scale, scale, 0.05f * scale, getMaskID(i)));
+        #else
+            Core::active.shader->setParam(uParam, vec4(float(refract->origWidth) / refract->width, float(refract->origHeight) / refract->height, 0.05f, getMaskID(i)));
+        #endif
 
             float sx = item.size.x * DETAIL / (item.data[0]->width  / 2);
             float sz = item.size.z * DETAIL / (item.data[0]->height / 2);
@@ -959,6 +1123,10 @@ struct WaterCache {
             item.data[0]->bind(sNormal);
             Core::setCullMode(cmNone);
             Core::setBlendMode(bmAlpha);
+            #ifdef _GAPI_GXM
+                if (first) Core::setBlendMode(bmNone); // (the shader gives the scene where the first surface isn't seen)
+                first = false;
+            #endif
             #ifdef WATER_USE_GRID
                 vec4 rPosScale[2] = { vec4(item.pos, 0.0f), vec4(item.size * vec3(1.0f / PLANE_DETAIL, 512.0f, 1.0f / PLANE_DETAIL), 1.0f) };
                 Core::active.shader->setParam(uPosScale, rPosScale[0], 2);
@@ -966,7 +1134,11 @@ struct WaterCache {
             #else
                 vec4 rPosScale[2] = { vec4(item.pos, 0.0f), vec4(item.size, 1.0) };
                 Core::active.shader->setParam(uPosScale, rPosScale[0], 2);
+            #ifdef _GAPI_GXM
+                item.renderSurface(game);
+            #else
                 game->getMesh()->renderQuad();
+            #endif
             #endif
             Core::setCullMode(cmFront);
             Core::setBlendMode(bmNone);
@@ -974,7 +1146,7 @@ struct WaterCache {
         dropCount = 0;
     }
 
-    void blitTexture(Texture *tex, bool flip = false) {
+    void blitTexture(Texture *tex, bool flip = false, float scale = 1.0f) {
         ASSERT(tex);
 
         game->setShader(Core::passGUI, Shader::DEFAULT);
@@ -1017,6 +1189,11 @@ struct WaterCache {
             vertices[1].texCoord = short4(32767, 32767, 0, 0);
             vertices[2].texCoord = short4(32767,     0, 0, 0);
             vertices[3].texCoord = short4(    0,     0, 0, 0);
+        }
+
+        for (int i = 0; i < 4; i++) {
+            vertices[i].texCoord.x = int16(vertices[i].texCoord.x * scale);
+            vertices[i].texCoord.y = int16(vertices[i].texCoord.y * scale);
         }
 
         Core::setDepthTest(false);

@@ -564,6 +564,7 @@ enum TexOption {
     OPT_DYNAMIC     = 0x0080,
     OPT_DEPEND      = 0x0100,
     OPT_PROXY       = 0x0200,
+    OPT_SCREEN      = 0x0800, // (GXM) drawn in place of the screen: same multisampling, same depth buffer
     OPT_VRAM_3DS    = 0x0400,
 };
 
