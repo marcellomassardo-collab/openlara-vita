@@ -69,7 +69,7 @@ void inputUpdate()
 {
 // gamepad
     SceCtrlData pad;
-    sceCtrlReadBufferPositive(0, &pad, 1);
+    sceCtrlReadBufferPositive2(0, &pad, 1); // (here L and R of the console are L1 and R1)
 
     Input::setJoyDown(0, jkUp,     (pad.buttons & SCE_CTRL_UP));
     Input::setJoyDown(0, jkDown,   (pad.buttons & SCE_CTRL_DOWN));
@@ -79,8 +79,10 @@ void inputUpdate()
     Input::setJoyDown(0, jkB,      (pad.buttons & SCE_CTRL_CIRCLE));
     Input::setJoyDown(0, jkX,      (pad.buttons & SCE_CTRL_SQUARE));
     Input::setJoyDown(0, jkY,      (pad.buttons & SCE_CTRL_TRIANGLE));
-    Input::setJoyDown(0, jkLB,     (pad.buttons & SCE_CTRL_LTRIGGER));
-    Input::setJoyDown(0, jkRB,     (pad.buttons & SCE_CTRL_RTRIGGER));
+    Input::setJoyDown(0, jkLB,     (pad.buttons & SCE_CTRL_L1));
+    Input::setJoyDown(0, jkRB,     (pad.buttons & SCE_CTRL_R1));
+    Input::setJoyDown(0, jkLT,     (pad.buttons & SCE_CTRL_LTRIGGER)); // a pad only (PS TV, or a PC)
+    Input::setJoyDown(0, jkRT,     (pad.buttons & SCE_CTRL_RTRIGGER));
     Input::setJoyDown(0, jkStart,  (pad.buttons & SCE_CTRL_START));
     Input::setJoyDown(0, jkSelect, (pad.buttons & SCE_CTRL_SELECT));
 

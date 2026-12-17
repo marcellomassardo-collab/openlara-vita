@@ -9,6 +9,7 @@ This is the Vita version of [XProger's OpenLara](https://github.com/XProger/Open
 
 - **60 fps** (50 or more when deep water fills the screen), at the Vita's full resolution, with smooth edges (4x multisampling), shadows and dynamic light.
 - **Real water**: waves, refraction and reflections, rewritten for the Vita's GPU.
+- **The skies of Tomb Raider II**, with their clouds and hills.
 - **The braid in Tomb Raider I**: Core Design left an unfinished one on the disc. Here Lara has it in the whole game.
 - **Two apps**: OpenLara and OpenLara 2 live side by side, each with its own game and its own saves.
 
@@ -22,6 +23,8 @@ This is the Vita version of [XProger's OpenLara](https://github.com/XProger/Open
 You need a Vita with HENkaku or Enso. No game files are included.
 
 The music on the disc is made of audio tracks: put them in the `audio/1` folder, as `track_02.ogg` and so on.
+
+With a pad (a PS TV, or a PC with [Vita on the PC](https://github.com/marcellomassardo-collab/vita-pc)), L2 and R2 are the side steps, as on the PlayStation.
 
 ## HD textures (optional)
 
