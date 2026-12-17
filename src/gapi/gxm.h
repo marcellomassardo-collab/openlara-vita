@@ -60,6 +60,8 @@ namespace GAPI {
         }
     }
 
+    bool hasScene;
+
     namespace Context {
         SceGxmContext *gxmContext;
 
@@ -260,6 +262,20 @@ namespace GAPI {
                     i++;
                 }
             }
+        }
+
+        int freeVideoMemory() { // without what is waiting to be freed: after a level there are tens of MB
+            if (pendings.length && !hasScene) {
+                sceGxmFinish(gxmContext);
+                for (int i = 0; i < pendings.length; i++) {
+                    freeGPU(pendings[i].uid);
+                }
+                pendings.clear();
+            }
+
+            SceKernelFreeMemorySizeInfo info;
+            info.size = sizeof(info);
+            return sceKernelGetFreeMemorySize(&info) < 0 ? 0 : info.size_cdram;
         }
 
         template <typename T>
@@ -933,6 +949,47 @@ namespace GAPI {
             }
         }
 
+    #define HD_RESERVE (20 * 1024 * 1024) // video memory left to the other sheets and to what is drawn on (water, shadows, screens)
+
+    // a sheet made beforehand on a PC: BC3 blocks in swizzled order, all the mip levels in a row (created as OPT_PROXY, it's a texture from here on)
+        bool initPacked(SceUID f, int count) {
+            int size = 0;
+            for (int i = 0; i < count; i++) {
+                size += (width >> i) * (height >> i);
+            }
+
+            if (Context::freeVideoMemory() < size + HD_RESERVE) {
+                return false;
+            }
+
+            data = (uint8*)Context::allocGPU(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, size, SCE_GXM_MEMORY_ATTRIB_READ, &uid);
+            if (!data) {
+                if (uid >= 0) sceKernelFreeMemBlock(uid);
+                return false;
+            }
+
+            if (sceIoRead(f, data, size) != size) {
+                Context::freeGPU(uid);
+                return false;
+            }
+
+            aWidth   = width;
+            aHeight  = height;
+            mipCount = count;
+
+            sceGxmTextureInitSwizzled(&ID, data, SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR, width, height, mipCount);
+            sceGxmTextureSetUAddrMode(&ID, SCE_GXM_TEXTURE_ADDR_CLAMP);
+            sceGxmTextureSetVAddrMode(&ID, SCE_GXM_TEXTURE_ADDR_CLAMP);
+            sceGxmTextureSetMinFilter(&ID, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            sceGxmTextureSetMagFilter(&ID, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            if (mipCount > 1) {
+                sceGxmTextureSetMipFilter(&ID, SCE_GXM_TEXTURE_MIP_FILTER_ENABLED);
+            }
+
+            opt &= ~(OPT_PROXY | OPT_NEAREST);
+            return true;
+        }
+
         void deinit() {
             if (opt & OPT_TARGET) {
                 sceGxmDestroyRenderTarget(renderTarget);
@@ -1236,7 +1293,6 @@ namespace GAPI {
     void endFrame() {
     }
 
-    bool hasScene;
     Texture defTarget(DISPLAY_WIDTH, DISPLAY_HEIGHT, 1, OPT_TARGET);
 
     void resetState() {
@@ -1313,6 +1369,7 @@ namespace GAPI {
     void present() {
         if (hasScene) {
             sceGxmEndScene(Context::gxmContext, NULL, NULL);
+            hasScene = false;
         }
 
         SwapChain::present();

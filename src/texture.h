@@ -885,6 +885,16 @@ struct Atlas {
         fill(root, data);
         fillInstances();
 
+    #ifdef _GAPI_GXM
+        if (opt & OPT_MIPMAPS) {
+            Texture *atlas = loadHD(data, opt);
+            if (atlas) {
+                delete[] data;
+                return atlas;
+            }
+        }
+    #endif
+
         Texture *atlas = new Texture(width, height, 1, ATLAS_FORMAT, opt, data);
 
         //Texture::SaveBMP("atlas", (char*)data, width, height);
@@ -892,6 +902,55 @@ struct Atlas {
         delete[] data;
         return atlas;
     };
+
+#ifdef _GAPI_GXM
+// HD/<fingerprint>.hd - the same sheet in a higher resolution; HD/dump/<fingerprint>_<width>_<height>.raw - written here if there is the folder
+    Texture* loadHD(const AtlasColor *data, uint32 opt) {
+        char path[320];
+        uint64 key = 14695981039346656037ULL;
+        for (int i = 0; i < width * height; i++) {
+            key = (key ^ data[i].value) * 1099511628211ULL;
+        }
+
+        sprintf(path, "%sHD/%08x%08x.hd", contentDir, uint32(key >> 32), uint32(key));
+        SceUID hd = sceIoOpen(path, SCE_O_RDONLY, 0);
+        if (hd >= 0) {
+            uint32 head[4]; // magic, width, height, mip levels
+            Texture *atlas = NULL;
+            if (sceIoRead(hd, head, sizeof(head)) == sizeof(head) && head[0] == FOURCC("OLHD") && head[1] <= 4096 && head[2] <= 4096 && head[3] <= 13) {
+                atlas = new Texture(head[1], head[2], 1, FMT_RGBA, opt | OPT_PROXY);
+                if (!atlas->initPacked(hd, head[3])) {
+                    delete atlas;
+                    atlas = NULL;
+                }
+            }
+            sceIoClose(hd);
+            return atlas;
+        }
+
+        sprintf(path, "%sHD/dump/%08x%08x_%d_%d.raw", contentDir, uint32(key >> 32), uint32(key), width, height);
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            fwrite(data, sizeof(data[0]), width * height, f);
+            dumpTiles(root, f); // where the pictures are: x, y, width, height
+            fclose(f);
+        }
+        return NULL;
+    }
+
+    void dumpTiles(Node *node, FILE *f) {
+        if (!node) return;
+
+        if (node->tileIndex == -1) {
+            dumpTiles(node->child[0], f);
+            dumpTiles(node->child[1], f);
+        } else {
+            const short4 &r = node->rect;
+            short4 tile(r.x + border.x, r.y + border.y, r.z - r.x - border.x - border.z, r.w - r.y - border.y - border.w);
+            fwrite(&tile, sizeof(tile), 1, f);
+        }
+    }
+#endif
 
     void fill(Node *node, void *data) {
         if (!node) return;

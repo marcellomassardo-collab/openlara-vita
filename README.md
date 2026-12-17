@@ -23,6 +23,20 @@ You need a Vita with HENkaku or Enso. No game files are included.
 
 The music on the disc is made of audio tracks: put them in the `audio/1` folder, as `track_02.ogg` and so on.
 
+## HD textures (optional)
+
+<p align="center"><img src="docs_vita/hd.jpg" alt="The same place with the original and the HD textures"></p>
+
+The game can show textures four times sharper, still at 60 fps. They are made on a PC from your own game, so there are none to download:
+
+1. On the Vita, make the folder `HD` and, inside it, the folder `dump`: `ux0:data/OPENLARA1/HD/dump` (or `OPENLARA2`).
+2. Play. Every level you open writes its textures in `dump`, once.
+3. Copy the `.raw` files to a PC and run [docs_vita/hd_textures.py](docs_vita/hd_textures.py), which uses [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases). It needs a graphics card with Vulkan and takes a minute or two for each level:
+   `python hd_textures.py <folder of realesrgan-ncnn-vulkan> <folder with the .raw files> <folder for the .hd files>`
+4. Copy the `.hd` files to `ux0:data/OPENLARA1/HD` (or `OPENLARA2`).
+
+They take up to 50 MB for each level, and levels take about three seconds more to load. To go back, rename the `HD` folder.
+
 ## Build
 
 With VitaSDK: `cmake -S src/platform/psv -B build && cmake --build build`. It makes both packages.
