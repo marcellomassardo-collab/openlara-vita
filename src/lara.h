@@ -3052,8 +3052,10 @@ struct Lara : Character {
         if (Input::state[pid][cAction])    input |= ACTION;
         if (Input::state[pid][cWeapon])    input |= WEAPON;
         if (Input::state[pid][cLook] && canLookAt()) input = LOOK;
-        //if (Input::state[pid][cStepRight]) input  = WALK  | RIGHT;
-        //if (Input::state[pid][cStepLeft])  input  = WALK  | LEFT;
+        if (level->version & (TR::VER_TR1 | TR::VER_TR2)) { // no ducking and dashing here: the side steps, as on PSX
+            if (Input::state[pid][cDash]) input = WALK | RIGHT | (input & ACTION);
+            if (Input::state[pid][cDuck]) input = WALK | LEFT  | (input & ACTION);
+        }
 
 
         if (Input::down[ikP]) {

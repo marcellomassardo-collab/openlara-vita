@@ -4801,6 +4801,7 @@ namespace TR {
             }
 
             initRoomMeshes();
+            initTransparency();
             initAnimTex();
             initExtra();
             initCutscene();
@@ -6433,6 +6434,31 @@ namespace TR {
                 Room &room = rooms[i];
                 for (int j = 0; j < room.meshesCount; j++)
                     room.meshes[j].meshIndex = getMeshByID(room.meshes[j].meshID);
+            }
+        }
+
+        // PSX: the hardware never draws the colour 0, whatever the texture says, and many textures of plants and grates are
+        // marked as opaque (while most of the full ones are marked as transparent): look at the pixels instead
+        void initTransparency() {
+            if (!(version & VER_PSX) || !tiles4 || !cluts) return;
+
+            for (int i = 0; i < objectTexturesCount; i++) {
+                TextureInfo &t = objectTextures[i];
+                if (t.attribute > 1 || t.tile >= tilesCount || t.clut >= clutsCount) continue;
+
+                const short4 uv   = t.getMinMax();
+                const CLUT   &clut = cluts[t.clut];
+                const Tile4  &tile = tiles4[t.tile];
+
+                t.attribute = 0;
+                for (int y = uv.y; y <= uv.w && !t.attribute; y++)
+                    for (int x = uv.x; x <= uv.z; x++) {
+                        const ColorIndex4 &index = tile.index[(y * 256 + x) / 2];
+                        if (!clut.color[(x % 2) ? index.b : index.a].a) {
+                            t.attribute = 1;
+                            break;
+                        }
+                    }
             }
         }
 

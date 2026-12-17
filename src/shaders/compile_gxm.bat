@@ -25,6 +25,7 @@ call :compile filter    _grayscale  "-DGRAYSCALE"
 call :compile filter    _blur       "-DBLUR"
 
 call :compile gui
+call :compile sky
 
 call :compile clear
 

@@ -5,7 +5,11 @@
 struct VS_OUTPUT {
 	float4 pos       : POSITION;
 	half4  color     : TEXCOORD0;
+#ifdef _GAPI_GXM
+	float2 texCoord  : TEXCOORD1;
+#else
 	half2  texCoord  : TEXCOORD1;
+#endif
 	float3 coord     : TEXCOORD2;
 };
 
@@ -14,7 +18,11 @@ struct VS_OUTPUT {
 		VS_OUTPUT Out;
 		
 		Out.color    = (half4)In.aColor;
+	#ifdef _GAPI_GXM
+		Out.texCoord = In.aTexCoord.xy * INV_SHORT_HALF;
+	#else
 		Out.texCoord = (half2)In.aTexCoord.xy;
+	#endif
 		Out.coord    = float3(In.aCoord.x, -In.aCoord.y, In.aCoord.z);
 		
 		Out.pos   = mul(uViewProj, float4(In.aCoord.xyz * 5.0, 1.0));
@@ -91,6 +99,11 @@ struct VS_OUTPUT {
 		}
 	#endif
 
+	#if defined(_GAPI_GXM) && !defined(SKY_CLOUDS) // only the texture: the sky may fill the screen
+	half4 main(VS_OUTPUT In) : COLOR0 {
+		return half4(h3tex2D(sDiffuse, In.texCoord) * In.color.xyz, (half)1.0);
+	}
+	#else
 	half4 main(VS_OUTPUT In) : COLOR0 {
 		float3 dir = normalize(In.coord);
 
@@ -113,4 +126,5 @@ struct VS_OUTPUT {
 
 		return half4(col, 1.0h);
 	}
+	#endif
 #endif

@@ -565,7 +565,7 @@ namespace GAPI {
                     }
                     break;
                 case passGUI    : vSrc = SHADER ( gui,   v );  fSrc = SHADER ( gui,   f ); break;
-                case passSky    : vSrc = SHADER ( gui,   v );  fSrc = SHADER ( gui,   f ); break;
+                case passSky    : vSrc = SHADER ( sky,   v );  fSrc = SHADER ( sky,   f ); break;
                 case PASS_CLEAR : vSrc = SHADER ( clear, v );  fSrc = SHADER ( clear, f ); break;
                 default         : ASSERT(false); LOG("! wrong pass id\n"); return;
             }

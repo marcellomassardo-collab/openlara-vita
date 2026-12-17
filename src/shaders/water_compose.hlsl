@@ -15,7 +15,6 @@ struct VS_OUTPUT {
 #endif
 #ifdef _GAPI_GXM
 	float4 scene     : TEXCOORD5; // (projected here: the GPU reads the textures before the shader starts)
-	float4 mirror    : TEXCOORD8;
 #else
 	float3 hpos      : TEXCOORD5;
 #endif
@@ -39,8 +38,7 @@ VS_OUTPUT main(VS_INPUT In) {
 
 	Out.pos         = mul(uViewProj, float4(coord, 1.0));
 #ifdef _GAPI_GXM
-	Out.mirror      = float4( Out.pos.x * 0.5 + Out.pos.w * 0.5,  Out.pos.y * 0.5 + Out.pos.w * 0.5, 0.0, Out.pos.w);
-	Out.scene       = float4(Out.mirror.x * uParam.x, (-Out.pos.y * 0.5 + Out.pos.w * 0.5) * uParam.y, 0.0, Out.pos.w); // (the scene may fill only a part of its texture)
+	Out.scene       = float4((Out.pos.x * 0.5 + Out.pos.w * 0.5) * uParam.x, (-Out.pos.y * 0.5 + Out.pos.w * 0.5) * uParam.y, 0.0, Out.pos.w); // (the scene may fill only a part of its texture)
 #else
 	Out.hpos        = Out.pos.xyw;
 #endif
@@ -64,6 +62,8 @@ VS_OUTPUT main(VS_INPUT In) {
 
 #elif defined(_GAPI_GXM) // PIXEL
 
+#define MIRROR_WAVES 0.12 // how far the waves bend the reflection
+
 // the same picture with half the instructions: this shader may have to fill the screen.
 // The refraction is the scene itself: its alpha says which surface is seen in every
 // pixel (1 = none).
@@ -81,22 +81,25 @@ half4 main(VS_OUTPUT In, float2 wpos : WPOS) : COLOR0 {
 	half3 lightVec = In.lightVec * rsqrt(dot(In.lightVec, In.lightVec));
 	half  NdotV    = dot(normal, viewVec);
 
-	float2 dudv  = float2(dot((half2)uViewProj[0].xz, normal.xz), dot((half2)uViewProj[1].xz, normal.xz));
-	half4  color = h4tex2D(sDiffuse, min((wpos * float2(1.0 / 960.0, 1.0 / 544.0)) * uParam.xy + dudv * float2(uParam.z, -uParam.z), uParam.xy * 0.998));
+	half2  dudv  = half2(dot((half2)uViewProj[0].xz, normal.xz), dot((half2)uViewProj[1].xz, normal.xz));
+	float2 tc    = wpos * float2(1.0 / 960.0, 1.0 / 544.0);
+	half4  color = h4tex2D(sDiffuse, min(tc * uParam.xy + dudv * float2(uParam.z, -uParam.z), uParam.xy * 0.998));
 	color.xyz = lerp(color.xyz, scene.xyz, saturate(color.w * (half)4.0 - (half)1.0));
 
 	half f  = (half)1.0 - abs(NdotV);
 	half f2 = f * f;
-	color.xyz = lerp(color.xyz, h3tex2Dproj(sReflect, In.mirror.xyw), f2 * f2 * (half)0.78 + (half)0.22); // (a little more mirror than the other platforms: 0.88 and 0.12, ^5)
+	color.xyz = lerp(color.xyz, h3tex2D(sReflect, half2(tc.x, 1.0 - tc.y) + dudv * (half)MIRROR_WAVES), f2 * f2 * (half)0.78 + (half)0.22); // (a little more mirror than the other platforms: 0.88 and 0.12, ^5)
 
 	half spec = saturate(((half)2.0 * NdotV * dot(normal, lightVec) - dot(viewVec, lightVec)) * (half)8.0 - (half)7.0); // ^8 = dot(reflect(-viewVec, normal), lightVec) ^ 64
 	spec *= spec; spec *= spec;
 	color.xyz += spec * spec * (half)0.75;
 
-	half dist = In.viewVec.w / ilen;
-	half fog  = exp2(dist * (half)(-4096.0 * WATER_FOG_DIST * 1.442695));
-	color.xyz *= ((half3)1.0 - ((half3)1.0 - UNDERWATER_COLOR_H) * min(dist * (half)(4096.0 * WATER_COLOR_DIST), (half)2.0)) * fog;
-	color.xyz += UNDERWATER_COLOR_H * (half)0.2 * ((half)1.0 - fog);
+	if (In.viewVec.w > (half)0.5) { // seen from below: the water in between
+		half dist = (half)1.0 / ilen;
+		half fog  = exp2(dist * (half)(-4096.0 * WATER_FOG_DIST * 1.442695));
+		color.xyz *= ((half3)1.0 - ((half3)1.0 - UNDERWATER_COLOR_H) * min(dist * (half)(4096.0 * WATER_COLOR_DIST), (half)2.0)) * fog;
+		color.xyz += UNDERWATER_COLOR_H * (half)0.2 * ((half)1.0 - fog);
+	}
 
 	return half4(lerp(scene.xyz, color.xyz, seen), seen);
 }

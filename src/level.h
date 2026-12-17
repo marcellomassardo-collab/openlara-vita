@@ -1869,8 +1869,12 @@ struct Level : IGame {
     }
 
     void renderSky() {
-        #if !defined(_GAPI_GL) && !defined(_GAPI_D3D11)
+        #if !defined(_GAPI_GL) && !defined(_GAPI_D3D11) && !defined(_GAPI_GXM)
             return;
+        #endif
+        #ifdef _GAPI_GXM // only the sky of the level itself (TR2, TR3), no clouds
+            if ((level.version & TR::VER_TR1) || Core::pass != Core::passCompose)
+                return;
         #endif
         ASSERT(mesh->transparent == 0);
 
@@ -1885,6 +1889,9 @@ struct Level : IGame {
             if (level.extra.sky == -1)
                 return;
 
+        #ifdef _GAPI_GXM
+            type = Shader::DEFAULT;
+        #else
             if (Core::settings.detail.lighting < Core::Settings::HIGH || !Core::support.tex3D) {
                 type = Shader::DEFAULT;
             } else {
@@ -1893,6 +1900,7 @@ struct Level : IGame {
                     type = Shader::DEFAULT;
                 }
             }
+        #endif
         }
 
         if (type != Shader::DEFAULT && !Core::perlinTex) {

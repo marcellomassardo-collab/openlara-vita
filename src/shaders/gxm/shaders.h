@@ -50,6 +50,8 @@
 #include "shadow_entity_a_v.h"
 #include "shadow_entity_f.h"
 #include "shadow_entity_v.h"
+#include "sky_f.h"
+#include "sky_v.h"
 #include "water_caustics_f.h"
 #include "water_caustics_v.h"
 #include "water_compose_f.h"
