@@ -46,6 +46,8 @@ With VitaSDK: `cmake -S src/platform/psv -B build && cmake --build build`. It ma
 
 The licence is the same as OpenLara's (BSD 2-Clause). The original README follows.
 
+With the help of [Claude Code](https://claude.com/claude-code) :)
+
 ---
 
 # OpenLara
