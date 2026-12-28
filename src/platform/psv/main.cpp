@@ -192,6 +192,47 @@ int checkLanguage()
 
 // (sceKernelChangeThreadVfpException: in the SDK now)
 
+// the same search as Game::init: without the game there is nothing to start
+bool hasGame()
+{
+    char name[255];
+    TR::Version version = TR::getGameVersion();
+    TR::getGameLevelFile(name, version, TR::getTitleId(version));
+    return Stream::existsContent(name);
+}
+
+// says which files are missing and where they go, until a button is pressed
+void showNoGame(const char *titleID)
+{
+    bool it  = Core::defLang == STR_LANG_IT - STR_LANG_EN;
+    bool tr2 = !strcmp(titleID, "OPENLARA2");
+    const char *dir = !strcmp(titleID, "OPENLARA1") || tr2 ? titleID : "OpenLara";
+
+    psvDebugScreenPrintf("\e[4;4H%s", it ? "Mancano i file del gioco" : "The game files are missing");
+    psvDebugScreenPrintf("\e[8;4H%s", it ? "OpenLara usa i file del tuo disco PlayStation di" : "OpenLara plays from the files of your own PlayStation");
+    psvDebugScreenPrintf("\e[10;4H%s%s", it ? "" : "disc of ", tr2 ? "Tomb Raider II." : "Tomb Raider.");
+    psvDebugScreenPrintf("\e[14;4H%s", it ? "Copia queste cartelle del disco:" : "Copy these folders of the disc:");
+    psvDebugScreenPrintf("\e[17;6H%s", tr2 ? "DATA   PIX   PIXUS   FMV" : "PSXDATA   DELDATA   DEMODATA   FMV");
+    psvDebugScreenPrintf("\e[20;4H%s", it ? "in questa cartella della Vita:" : "to this folder of the Vita:");
+    psvDebugScreenPrintf("\e[23;6Hux0:data/%s", dir);
+    psvDebugScreenPrintf("\e[30;4H%s", it ? "Premi un tasto per chiudere" : "Press a button to close");
+
+    // twice as big: from the last pixel back, so that nothing is overwritten before it is read
+    uint32_t *px = (uint32_t*)base;
+    for (int y = SCREEN_HEIGHT - 1; y >= 0; y--)
+        for (int x = SCREEN_WIDTH - 1; x >= 0; x--)
+            px[y * SCREEN_FB_WIDTH + x] = px[(y / 2) * SCREEN_FB_WIDTH + x / 2];
+
+    // the button that started the app is let go first
+    SceCtrlData pad;
+    bool released = false;
+    while (true) {
+        sceCtrlReadBufferPositive(0, &pad, 1);
+        if (!pad.buttons) released = true;
+        else if (released) break;
+    }
+}
+
 int main()
 {
     psvDebugScreenInit();
@@ -226,6 +267,11 @@ int main()
     Stream::init();
 
     Core::defLang = checkLanguage();
+
+    if (!hasGame()) {
+        showNoGame(titleID);
+        return 0;
+    }
 
     sndInit();
     inputInit();
