@@ -101,6 +101,9 @@ void loadSettings(Stream *stream, void *userData) {
         stream->read(version);
         if (version == SETTINGS_VERSION && stream->size == sizeof(Core::Settings))
             stream->raw((char*)&Core::settings + 1, stream->size - 1); // read settings data right after version number
+    #ifdef _OS_PSV
+        Core::settings.detail.setLighting((Core::Settings::Quality)Core::settings.detail.lighting); // (a file saved with HIGH by an older build)
+    #endif
         delete stream;
     }
 

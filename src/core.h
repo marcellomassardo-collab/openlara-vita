@@ -398,6 +398,8 @@ namespace Core {
             void setLighting(Quality value) {
             #if defined(_GAPI_SW) || defined(_GAPI_GU)
                 lighting = LOW;
+            #elif defined(_OS_PSV) // HIGH switches the console off when a level loads (its ambient cubes): never higher than MEDIUM
+                lighting = value > MEDIUM ? MEDIUM : value;
             #else
                 lighting = value;
             #endif
